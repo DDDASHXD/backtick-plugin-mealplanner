@@ -1,0 +1,63 @@
+export const isDateKey = (value: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const [year, month, day] = value.split("-").map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  )
+}
+
+export const dateKey = (date: Date) => {
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+export const parseDateKey = (value: string) => {
+  const [year, month, day] = value.split("-").map(Number)
+  return new Date(year, month - 1, day)
+}
+
+export const addDays = (date: Date, amount: number) => {
+  const next = new Date(date)
+  next.setDate(next.getDate() + amount)
+  return next
+}
+
+export const startOfWeek = (date: Date) => {
+  const next = new Date(date)
+  next.setHours(0, 0, 0, 0)
+  const weekday = next.getDay()
+  const mondayOffset = weekday === 0 ? -6 : 1 - weekday
+  next.setDate(next.getDate() + mondayOffset)
+  return next
+}
+
+export const planWindow = (selected: string) => {
+  const start = startOfWeek(parseDateKey(selected))
+  return {
+    from: dateKey(start),
+    to: dateKey(addDays(start, 27)),
+  }
+}
+
+export const todayKey = () => dateKey(new Date())
+
+export const shiftDateKey = (value: string, amount: number) =>
+  dateKey(addDays(parseDateKey(value), amount))
+
+export const weekdayLabel = (value: string) => {
+  const name = new Intl.DateTimeFormat(undefined, { weekday: "short" })
+    .format(parseDateKey(value))
+    .replace(".", "")
+  return name.slice(0, 3).toUpperCase()
+}
+
+export const longDateLabel = (value: string) =>
+  new Intl.DateTimeFormat(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  }).format(parseDateKey(value))

@@ -1,38 +1,18 @@
-# Backtick extension starter
+# Mealplan
 
-Build a native extension for [Backtick](https://github.com/DDDASHXD/Backtick). This starter targets **Backtick 0.0.6+, API 3 and SDK 1.3.0**. Its three entries can run independently.
+A Backtick extension for planning what to eat. It adds a **Mealplan** entry to the workspace sidebar and opens a day-by-day plan at `/w/<slug>/mealplan`.
 
-| Entry | Where it runs | What you can try |
-| --- | --- | --- |
-| [View](src/main.tsx) | A React root in a shadow DOM | Open **Hello** from the workspace. Check the connection to the server. |
-| [Client](src/client.ts) | The signed-in app shell | Run **Show workspace summary** in the command palette. The command reads current state each time. |
-| [Server](src/server.ts) | Backtick’s Node process | The authenticated GET handler returns the installed version. It writes no data. |
+A day can hold one recipe or a short note such as leftovers. Recipes are ordinary notes whose frontmatter sets `type: recipe`. The plan reads the ingredient and method headings, including translated headings such as `ingredientsHeading` and `methodHeading`, and groups method steps when the note uses level-three headings.
 
-## Build your first ZIP
+The page uses Backtick’s own frame, dialog, input and button components. Plans are stored for the workspace, so members share the same days. The workspace owner activates **Mealplan** under **Settings → Plugins** after an administrator installs the archive.
 
-Use this repository as a template. Install Node 22 and npm, then run these commands from your copy.
+## Build
+
+Use Node 22 and npm from this directory.
 
 ```sh
 npm ci
 npm test
 ```
 
-The test script typechecks, builds and exercises the packaged entries. Upload **plugin.zip** in **Admin settings → Plugin store**, review it and enable it on a disposable instance. Activate **Hello** under **Settings → Plugins**. The view should show the same version as [manifest.json](manifest.json).
-
-**Only install trusted archives.** Native client code runs in your session. Server code runs with Backtick’s privileges as soon as the administrator enables it. Personal activation controls when the UI appears. It does not isolate code.
-
-## Try a typed document
-
-The [separate document example](examples/document) uses its own manifest. Install examples/document/plugin.zip to try an editor, title renderer, validation and public output. The starter and example use distinct IDs. Each can be installed on its own.
-
-For fast iteration use `npm run watch` with the [local loader](docs/getting-started.md). That mode grants instance-wide trust to the configured directory.
-
-## Make it yours
-
-Change the manifest ID, name, author, license and repository before distribution. Keep the ID stable after release. Remove entries you don’t use along with their manifest switches and corresponding tests. No separate frontend server is required.
-
-- [Choose an entry and learn the lifecycle](docs/README.md)
-- [Build a document provider](docs/documents.md)
-- [Extend or replace the interface](docs/client.md)
-- [Use native services and handle HTTP](docs/server.md)
-- [Test, publish and recover](docs/packaging-and-publishing.md)
+`npm run build` writes **plugin.zip**. `npm run watch` rebuilds it while `BACKTICK_EXTENSION_DIR` points at this checkout. See [docs/getting-started.md](docs/getting-started.md) for the local loader and [docs/install-and-run.md](docs/install-and-run.md) for a normal install.
