@@ -26,10 +26,11 @@ import {
   isDateKey,
   longDateLabel,
   shiftDateKey,
-  slideWindow,
   todayKey,
   weekdayLabel,
-  windowAround,
+  weekBounds,
+  weekRangeLabel,
+  weekStartKey,
 } from "./dates"
 import { recipeAtServings, servingsLabel, type Recipe } from "./recipe"
 
@@ -39,7 +40,7 @@ const noteDate = new Intl.DateTimeFormat("en", {
 })
 
 type RecipeSummary = { id: string; title: string }
-type DayPlan = { date: string; recipeId: string; text: string }
+type DayPlan = { date: string; recipeId: string; text: string; servings: number }
 type LoadResult = {
   ok: boolean
   error?: string
@@ -54,6 +55,12 @@ const request = async <T,>(api: Client, payload: unknown) => {
   return result
 }
 
+const datesFrom = (start: string, count: number) => {
+  const dates: string[] = []
+  for (let index = 0; index < count; index += 1) dates.push(shiftDateKey(start, index))
+  return dates
+}
+
 const DayStrip = ({
   selected,
   today,
@@ -66,113 +73,98 @@ const DayStrip = ({
   onBounds: (bounds: { from: string; to: string }) => void
 }) => {
   const strip = React.useRef<HTMLDivElement>(null)
-  const [bounds, setBounds] = React.useState(() => windowAround(selected))
-  const boundsRef = React.useRef(bounds)
+  const [monday, setMonday] = React.useState(() => weekStartKey(selected))
   const onBoundsRef = React.useRef(onBounds)
-  const sliding = React.useRef(false)
-  const placed = React.useRef(false)
+  const paging = React.useRef(false)
   const seenSelected = React.useRef(selected)
-  const anchorRef = React.useRef<{ date: string; offset: number } | null>(null)
-  boundsRef.current = bounds
   onBoundsRef.current = onBounds
 
   React.useEffect(() => {
-    onBoundsRef.current(bounds)
-  }, [bounds])
+    onBoundsRef.current(weekBounds(monday))
+  }, [monday])
 
   React.useLayoutEffect(() => {
     const el = strip.current
     if (!el) return
-    const saved = anchorRef.current
-    if (saved) {
-      const chip = el.querySelector<HTMLElement>(`[data-date="${saved.date}"]`)
-      if (chip) {
-        const delta =
-          chip.getBoundingClientRect().left -
-          el.getBoundingClientRect().left -
-          saved.offset
-        if (delta) el.scrollLeft += delta
-      }
-      anchorRef.current = null
-      requestAnimationFrame(() => {
-        sliding.current = false
-      })
-      return
-    }
     const jumped = seenSelected.current !== selected
     seenSelected.current = selected
-    if (jumped && (selected < bounds.from || selected > bounds.to)) {
-      placed.current = false
-      setBounds(windowAround(selected))
+    const selectedWeek = weekStartKey(selected)
+    if (jumped && selectedWeek !== monday) {
+      setMonday(selectedWeek)
       return
     }
-    if (placed.current || selected < bounds.from || selected > bounds.to) return
-    const chip = el.querySelector<HTMLElement>(`[data-date="${selected}"]`)
-    if (!chip) return
-    const target =
-      el.scrollLeft +
-      chip.getBoundingClientRect().left -
-      el.getBoundingClientRect().left -
-      (el.clientWidth - chip.clientWidth) / 2
-    el.scrollLeft = Math.max(0, target)
-    placed.current = true
-  }, [bounds, selected])
+    el.scrollLeft = el.clientWidth
+    paging.current = false
+  }, [monday, selected])
 
   React.useEffect(() => {
     const el = strip.current
     if (!el) return
-    const onScroll = () => {
-      if (sliding.current) return
-      if (el.scrollWidth <= el.clientWidth + 1) return
-      const first = el.querySelector<HTMLElement>(".mealplan-day")
-      const threshold = (first?.offsetWidth ?? 52) * 1.25
-      const remaining = el.scrollWidth - el.clientWidth - el.scrollLeft
-      const direction = el.scrollLeft < threshold ? -1 : remaining < threshold ? 1 : 0
-      if (!direction) return
-      const chips = Array.from(el.querySelectorAll<HTMLElement>("[data-date]"))
-      const box = el.getBoundingClientRect()
-      const offscreenFar =
-        direction < 0
-          ? chips.filter((chip) => chip.getBoundingClientRect().left > box.right + 4).length
-          : chips.filter((chip) => chip.getBoundingClientRect().right < box.left - 4).length
-      const next = slideWindow(boundsRef.current, direction, offscreenFar)
-      if (next.from === boundsRef.current.from && next.to === boundsRef.current.to) return
-      const visible = chips.find((chip) => chip.getBoundingClientRect().right > box.left + 1)
-      if (visible?.dataset.date) {
-        anchorRef.current = {
-          date: visible.dataset.date,
-          offset: visible.getBoundingClientRect().left - box.left,
-        }
+    let timer = 0
+    const settle = () => {
+      const width = el.clientWidth
+      if (width <= 0) return
+      const page = Math.round(el.scrollLeft / width)
+      if (page === 1) {
+        paging.current = false
+        return
       }
-      sliding.current = true
-      setBounds(next)
+      if (paging.current) return
+      paging.current = true
+      setMonday((current) => shiftDateKey(current, page < 1 ? -7 : 7))
+    }
+    const onScroll = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(settle, 80)
     }
     el.addEventListener("scroll", onScroll, { passive: true })
-    return () => el.removeEventListener("scroll", onScroll)
+    el.addEventListener("scrollend", settle)
+    return () => {
+      window.clearTimeout(timer)
+      el.removeEventListener("scroll", onScroll)
+      el.removeEventListener("scrollend", settle)
+    }
   }, [])
 
-  const dates: string[] = []
-  for (let date = bounds.from; date <= bounds.to; date = shiftDateKey(date, 1)) {
-    dates.push(date)
+  const showToday = () => {
+    onSelect(today)
+    setMonday(weekStartKey(today))
   }
 
   return (
-    <div className="mealplan-strip" ref={strip}>
-      {dates.map((date) => (
-        <button
-          key={date}
-          type="button"
-          data-date={date}
-          className="mealplan-day"
-          aria-label={longDateLabel(date)}
-          aria-pressed={date === selected}
-          data-today={date === today ? "true" : "false"}
-          onClick={() => onSelect(date)}
-        >
-          <span className="mealplan-day-name">{weekdayLabel(date)}</span>
-          <span className="mealplan-day-num">{Number(date.slice(-2))}</span>
-        </button>
-      ))}
+    <div className="mealplan-calendar">
+      <div className="mealplan-weekbar">
+        <p className="mealplan-week">{weekRangeLabel(monday)}</p>
+        {weekStartKey(today) === monday ? null : (
+          <Button type="button" variant="ghost" size="sm" onClick={showToday}>
+            Today
+          </Button>
+        )}
+      </div>
+      <div className="mealplan-strip" ref={strip} aria-label="Days">
+        {[-7, 0, 7].map((offset) => {
+          const start = shiftDateKey(monday, offset)
+          return (
+            <div className="mealplan-weekdays" key={start}>
+              {datesFrom(start, 7).map((date) => (
+                <button
+                  key={date}
+                  type="button"
+                  data-date={date}
+                  className="mealplan-day"
+                  aria-label={longDateLabel(date)}
+                  aria-pressed={date === selected}
+                  data-today={date === today ? "true" : "false"}
+                  onClick={() => onSelect(date)}
+                >
+                  <span className="mealplan-day-name">{weekdayLabel(date)}</span>
+                  <span className="mealplan-day-num">{Number(date.slice(-2))}</span>
+                </button>
+              ))}
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
@@ -186,7 +178,7 @@ export const createMealPlan = (api: Client) => {
     const today = todayKey()
     const requested = segments[0] ?? ""
     const selected = isDateKey(requested) ? requested : today
-    const [bounds, setBounds] = React.useState(() => windowAround(selected))
+    const [bounds, setBounds] = React.useState(() => weekBounds(weekStartKey(selected)))
     const [days, setDays] = React.useState<DayPlan[]>([])
     const [recipes, setRecipes] = React.useState<RecipeSummary[]>([])
     const [recipe, setRecipe] = React.useState<Recipe | null>(null)
@@ -198,6 +190,10 @@ export const createMealPlan = (api: Client) => {
     const [editing, setEditing] = React.useState(false)
     const [draft, setDraft] = React.useState("")
     const selectedRef = React.useRef(selected)
+    const servingsQueue = React.useRef(Promise.resolve())
+    const servingsToken = React.useRef(0)
+    const confirmedServings = React.useRef(0)
+    const confirmedDate = React.useRef("")
     selectedRef.current = selected
 
     React.useEffect(() => {
@@ -220,7 +216,13 @@ export const createMealPlan = (api: Client) => {
           }
           setError("")
           setDays((current) => {
-            const incoming = result.days ?? []
+            const incoming = (result.days ?? []).map((item) => ({
+              ...item,
+              servings:
+                item.recipeId && Number.isInteger(item.servings) && item.servings > 0
+                  ? item.servings
+                  : 0,
+            }))
             const kept = current.find((item) => item.date === selectedRef.current)
             if (kept && !incoming.some((item) => item.date === kept.date)) {
               return [...incoming, kept]
@@ -240,6 +242,16 @@ export const createMealPlan = (api: Client) => {
 
     const day = days.find((item) => item.date === selected)
     const recipeId = day?.recipeId ?? ""
+
+    React.useEffect(() => {
+      confirmedDate.current = ""
+    }, [selected])
+
+    React.useEffect(() => {
+      if (!loaded || confirmedDate.current === selected) return
+      confirmedDate.current = selected
+      confirmedServings.current = days.find((item) => item.date === selected)?.servings ?? 0
+    }, [loaded, selected, days])
 
     React.useEffect(() => {
       setDraft(day?.text ?? "")
@@ -296,12 +308,14 @@ export const createMealPlan = (api: Client) => {
           date: selected,
           recipeId: next.recipeId,
           text: next.text,
+          servings: 0,
         })
         if (!result.ok) {
           setError(result.error || "Could not save this day.")
           return
         }
-        remember({ date: selected, recipeId: next.recipeId, text: next.text })
+        confirmedServings.current = 0
+        remember({ date: selected, recipeId: next.recipeId, text: next.text, servings: 0 })
         setEditing(false)
         setPicker(false)
       } catch {
@@ -309,6 +323,39 @@ export const createMealPlan = (api: Client) => {
       } finally {
         setSaving(false)
       }
+    }
+
+    const saveServings = (servings: number) => {
+      if (!recipeId) return
+      const date = selected
+      const id = recipeId
+      const token = ++servingsToken.current
+      setError("")
+      remember({ date, recipeId: id, text: "", servings })
+      servingsQueue.current = servingsQueue.current.then(async () => {
+        let ok = false
+        try {
+          const result = await request<SaveResult>(api, {
+            op: "save",
+            date,
+            recipeId: id,
+            text: "",
+            servings,
+          })
+          ok = result.ok
+          if (!ok && token === servingsToken.current) {
+            setError(result.error || "Could not save this day.")
+          }
+        } catch {
+          if (token === servingsToken.current) setError("Could not save this day.")
+        }
+        if (token !== servingsToken.current) return
+        if (ok) {
+          confirmedServings.current = servings
+          return
+        }
+        remember({ date, recipeId: id, text: "", servings: confirmedServings.current })
+      })
     }
 
     const clear = async () => {
@@ -358,6 +405,7 @@ export const createMealPlan = (api: Client) => {
               notes={notes}
               slug={slug}
               recipeId={recipeId}
+              servings={day?.servings ?? 0}
               loaded={recipeLoaded}
               saving={saving}
               onOpen={(event) => {
@@ -374,6 +422,7 @@ export const createMealPlan = (api: Client) => {
                 api.router.push(`/w/${slug}/note/${recipeId}`)
               }}
               onChange={() => setPicker(true)}
+              onServings={saveServings}
               onClear={clear}
               groupedMethod={groupedMethod}
             />
@@ -455,11 +504,13 @@ const RecipeDay = ({
   notes,
   slug,
   recipeId,
+  servings,
   loaded,
   saving,
   groupedMethod,
   onOpen,
   onChange,
+  onServings,
   onClear,
 }: {
   title: string
@@ -467,20 +518,24 @@ const RecipeDay = ({
   notes: Context["notes"]
   slug: string
   recipeId: string
+  servings: number
   loaded: boolean
   saving: boolean
   groupedMethod: boolean
   onOpen: (event: React.MouseEvent<HTMLAnchorElement>) => void
   onChange: () => void
+  onServings: (count: number) => void
   onClear: () => void
 }) => {
   const base = recipe?.baseServings ?? 0
   const written = Number(recipe?.servings)
-  const [count, setCount] = React.useState(base || 1)
+  const chosen = Number.isInteger(servings) && servings > 0 ? servings : 0
+  const [count, setCount] = React.useState(chosen || base || 1)
   React.useEffect(() => {
-    const next = Number.isInteger(written) && written > 0 ? written : base
+    const fallback = Number.isInteger(written) && written > 0 ? written : base
+    const next = chosen || fallback
     if (next > 0) setCount(next)
-  }, [recipeId, written, base])
+  }, [recipeId, written, base, chosen])
   const shown = recipe ? recipeAtServings(recipe, base > 0 ? count : 0) : null
   const portions = shown ? servingsLabel(shown) : ""
   const danish = (recipe?.locale ?? "").toLocaleLowerCase().startsWith("da")
@@ -543,7 +598,7 @@ const RecipeDay = ({
                       size="icon-sm"
                       aria-label={danish ? "Færre portioner" : "Fewer servings"}
                       disabled={count <= 1}
-                      onClick={() => setCount((value) => Math.max(1, value - 1))}
+                      onClick={() => onServings(Math.max(1, count - 1))}
                     >
                       −
                     </Button>
@@ -556,7 +611,7 @@ const RecipeDay = ({
                       size="icon-sm"
                       aria-label={danish ? "Flere portioner" : "More servings"}
                       disabled={count >= 99}
-                      onClick={() => setCount((value) => Math.min(99, value + 1))}
+                      onClick={() => onServings(Math.min(99, count + 1))}
                     >
                       +
                     </Button>

@@ -80,6 +80,31 @@ export const slideWindow = (
   }
 }
 
+export const weekStartKey = (date: string) => dateKey(startOfWeek(parseDateKey(date)))
+
+export const weekBounds = (monday: string) => ({
+  from: shiftDateKey(monday, -7),
+  to: shiftDateKey(monday, 13),
+})
+
+export const weekRangeLabel = (monday: string) => {
+  const end = shiftDateKey(monday, 6)
+  const startDate = parseDateKey(monday)
+  const endDate = parseDateKey(end)
+  const day = new Intl.DateTimeFormat(undefined, { day: "numeric" })
+  const month = new Intl.DateTimeFormat(undefined, { month: "short" })
+  const startDay = day.format(startDate)
+  const endDay = day.format(endDate)
+  if (startDate.getFullYear() === endDate.getFullYear() && startDate.getMonth() === endDate.getMonth()) {
+    return `${startDay}–${endDay} ${month.format(endDate)}`
+  }
+  if (startDate.getFullYear() === endDate.getFullYear()) {
+    return `${startDay} ${month.format(startDate)} – ${endDay} ${month.format(endDate)}`
+  }
+  const year = new Intl.DateTimeFormat(undefined, { year: "numeric" })
+  return `${startDay} ${month.format(startDate)} ${year.format(startDate)} – ${endDay} ${month.format(endDate)} ${year.format(endDate)}`
+}
+
 export const todayKey = () => dateKey(new Date())
 
 export const shiftDateKey = (value: string, amount: number) =>

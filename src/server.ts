@@ -8,6 +8,11 @@ const NOTE_LIMIT = 240
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status })
 
+const servingsOf = (value: unknown) => {
+  const count = Number(value)
+  return Number.isInteger(count) && count >= 1 && count <= 99 ? count : 0
+}
+
 const span = (from: string, to: string) => {
   const start = Date.parse(from + "T00:00:00Z")
   const end = Date.parse(to + "T00:00:00Z")
@@ -91,7 +96,10 @@ export default function activate(api: Server) {
       const rows = await days()
         .find({ workspaceId: workspace, date: { $gte: from, $lte: to } })
         .toArray()
-      const planned = new Map<string, { date: string; recipeId: string; text: string; updatedAt: string }>()
+      const planned = new Map<
+        string,
+        { date: string; recipeId: string; text: string; servings: number; updatedAt: string }
+      >()
       for (const row of rows) {
         const date = String(row.date ?? "")
         if (!isDateKey(date)) continue
@@ -99,6 +107,7 @@ export default function activate(api: Server) {
           date,
           recipeId: String(row.recipeId ?? ""),
           text: String(row.text ?? ""),
+          servings: servingsOf(row.servings),
           updatedAt: String(row.updatedAt ?? ""),
         }
         const previous = planned.get(date)
@@ -123,7 +132,12 @@ export default function activate(api: Server) {
       return json({
         ok: true,
         days: [...planned.values()]
-          .map(({ date, recipeId, text }) => ({ date, recipeId, text }))
+          .map(({ date, recipeId, text, servings }) => ({
+            date,
+            recipeId,
+            text,
+            servings: recipeId ? servings : 0,
+          }))
           .sort((left, right) => left.date.localeCompare(right.date)),
         recipes,
       })
@@ -146,6 +160,7 @@ export default function activate(api: Server) {
       const date = String(payload.date ?? "")
       const recipeId = String(payload.recipeId ?? "").trim()
       const text = String(payload.text ?? "").replace(/\s+/g, " ").trim().slice(0, NOTE_LIMIT)
+      const servings = recipeId ? servingsOf(payload.servings) : 0
       if (!isDateKey(date)) return json({ ok: false, error: "Choose a day." })
       if (!recipeId && !text) {
         return json({ ok: false, error: "Add a recipe or a note." })
@@ -162,6 +177,7 @@ export default function activate(api: Server) {
             date,
             recipeId,
             text: recipeId ? "" : text,
+            servings,
             updatedAt: new Date().toISOString(),
           },
         },

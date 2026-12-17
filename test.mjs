@@ -281,7 +281,9 @@ test("meal plan is shared by workspace members and ignores hidden notes", async 
   ).json()
   assert.equal(saved.ok, true)
   const planned = await (await post({ op: "load", from: "2026-12-14", to: "2026-12-20" })).json()
-  assert.deepEqual(planned.days, [{ date: "2026-12-17", recipeId: "", text: "Leftovers" }])
+  assert.deepEqual(planned.days, [
+    { date: "2026-12-17", recipeId: "", text: "Leftovers", servings: 0 },
+  ])
 
   const missing = await (await post({ op: "save", date: "2026-12-18", recipeId: "secret", text: "" })).json()
   assert.equal(missing.ok, false)
@@ -296,7 +298,18 @@ test("meal plan is shared by workspace members and ignores hidden notes", async 
   const cleared = await (await post({ op: "clear", date: "2026-12-17" })).json()
   assert.equal(cleared.ok, true)
   const after = await (await post({ op: "load", from: "2026-12-14", to: "2026-12-20" })).json()
-  assert.deepEqual(after.days, [{ date: "2026-12-18", recipeId: "butter", text: "" }])
+  assert.deepEqual(after.days, [
+    { date: "2026-12-18", recipeId: "butter", text: "", servings: 0 },
+  ])
+  const scaled = await (
+    await post({ op: "save", date: "2026-12-18", recipeId: "butter", text: "", servings: 6 })
+  ).json()
+  assert.equal(scaled.ok, true)
+  const kept = await (await post({ op: "load", from: "2026-12-14", to: "2026-12-20" })).json()
+  assert.equal(kept.days[0].servings, 6)
+  await post({ op: "save", date: "2026-12-18", recipeId: "butter", text: "", servings: 100 })
+  const rejected = await (await post({ op: "load", from: "2026-12-14", to: "2026-12-20" })).json()
+  assert.equal(rejected.days[0].servings, 0)
 })
 
 const directory = mkdtempSync(join(tmpdir(), "mealplan-"))
@@ -363,6 +376,13 @@ test("plan dates stay on a Monday-start window", () => {
     to: "2027-01-10",
   })
   assert.equal(dateModule.shiftDateKey("2026-12-31", 1), "2027-01-01")
+  assert.equal(dateModule.weekStartKey("2026-12-17"), "2026-12-14")
+  assert.deepEqual(dateModule.weekBounds("2026-12-14"), {
+    from: "2026-12-07",
+    to: "2026-12-27",
+  })
+  assert.match(dateModule.weekRangeLabel("2026-12-14"), /14/)
+  assert.match(dateModule.weekRangeLabel("2026-12-14"), /20/)
   assert.deepEqual(dateModule.windowAround("2026-12-17"), {
     from: "2026-12-10",
     to: "2026-12-31",

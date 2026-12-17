@@ -13,30 +13,57 @@
 }
 
 .mealplan-kicker {
-  margin: 0 0 0.85rem;
-  text-align: center;
+  margin: 0;
   font-size: 0.92rem;
   font-weight: 600;
 }
 
+.mealplan-weekbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2rem;
+  margin: 0.15rem 0 0.55rem;
+}
+
+.mealplan-week {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
 .mealplan-strip {
   display: flex;
-  gap: 0.45rem;
   width: 100%;
   min-width: 0;
   overflow-x: auto;
   overflow-anchor: none;
-  padding: 0.1rem 0.1rem 0.45rem;
-  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+
+.mealplan-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.mealplan-weekdays {
+  display: grid;
+  flex: 0 0 100%;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.35rem;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
 }
 
 .mealplan-day {
   display: flex;
-  flex: none;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 3.25rem;
+  width: 100%;
+  min-width: 0;
   height: 3.55rem;
   padding: 0;
   border: 0;
@@ -273,6 +300,7 @@
 }
 
 .mealplan-rail {
+  order: 1;
   color: var(--muted-foreground);
   text-decoration: none;
 }
