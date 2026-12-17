@@ -43,6 +43,43 @@ export const planWindow = (selected: string) => {
   }
 }
 
+export const daySpan = (from: string, to: string) =>
+  Math.round(
+    (Date.parse(to + "T00:00:00Z") - Date.parse(from + "T00:00:00Z")) / 86400000,
+  )
+
+export const windowAround = (date: string) => ({
+  from: shiftDateKey(date, -7),
+  to: shiftDateKey(date, 14),
+})
+
+export const slideWindow = (
+  bounds: { from: string; to: string },
+  direction: -1 | 1,
+  offscreenFar: number,
+) => {
+  const page = 7
+  const maxSpan = 34
+  const span = daySpan(bounds.from, bounds.to)
+  const hidden = Math.max(0, offscreenFar)
+  let drop = Math.min(page, hidden)
+  const overflow = span + page - drop - maxSpan
+  if (overflow > 0) {
+    if (drop + overflow > hidden) return bounds
+    drop += overflow
+  }
+  if (direction < 0) {
+    return {
+      from: shiftDateKey(bounds.from, -page),
+      to: shiftDateKey(bounds.to, -drop),
+    }
+  }
+  return {
+    from: shiftDateKey(bounds.from, drop),
+    to: shiftDateKey(bounds.to, page),
+  }
+}
+
 export const todayKey = () => dateKey(new Date())
 
 export const shiftDateKey = (value: string, amount: number) =>

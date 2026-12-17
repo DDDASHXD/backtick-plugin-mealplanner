@@ -79,6 +79,12 @@ servings: 4
 `
 
 function load(name) {
+  if (typeof globalThis.document === "undefined") {
+    globalThis.document = {
+      createElement: () => ({ style: {}, setAttribute() {} }),
+      head: { appendChild() {} },
+    }
+  }
   const mod = { exports: {} }
   const require = (id) => {
     if (id === "react") return {}
@@ -284,7 +290,7 @@ test("meal plan is shared by workspace members and ignores hidden notes", async 
   assert.equal(linked.ok, true)
   const opened = await (await post({ op: "recipe", id: "butter" })).json()
   assert.equal(opened.recipe.title, "Butter chicken")
-  assert.match(opened.recipe.method[0].steps[0].text, /3 fed/)
+  assert.match(opened.recipe.method[0].markdown, /3 fed/)
 
   const cleared = await (await post({ op: "clear", date: "2026-12-17" })).json()
   assert.equal(cleared.ok, true)
@@ -308,28 +314,29 @@ test("recipe notes keep groups, headings and measured references", () => {
   assert.equal(recipe.title, "Butter chicken")
   assert.equal(recipeModule.servingsLabel(recipe), "4 portioner")
   assert.match(recipe.callouts[0].text, /30 min/)
-  assert.deepEqual(
-    recipe.ingredients.map((group) => group.title),
-    ["Marinade", "Kylling og sauce", "Til servering"],
-  )
-  assert.equal(recipe.ingredients[0].items[0].text, "1 [dåse] hakkede tomater")
-  assert.equal(recipe.ingredients[0].items[0].amount, "1 dåse")
+  assert.match(recipe.ingredientsMarkdown, /^### Marinade/m)
+  assert.match(recipe.ingredientsMarkdown, /^- 1 \[dåse\] hakkede tomater/m)
+  assert.match(recipe.ingredientsMarkdown, /^- Ris$/m)
   assert.deepEqual(
     recipe.method.map((group) => group.title),
     ["Marinade", "Kylling og sauce", "Servering"],
   )
   assert.equal(
-    recipe.method[0].steps[0].text,
-    "Pres 3 fed hvidløg og riv 3 cm frisk ingefær fint.",
+    recipe.method[0].markdown,
+    "1. Pres 3 fed hvidløg og riv 3 cm frisk ingefær fint.",
   )
-  assert.equal(recipe.method[1].steps[0].number, 5)
+  assert.match(recipe.method[1].markdown, /^5\. Skær 500 g kyllingebryst/)
 
   const pasta = recipeModule.parseRecipe(carbonara)
   assert.equal(pasta.title, "Spaghetti Carbornara")
   assert.equal(pasta.ingredientsHeading, "Ingredients")
   assert.equal(pasta.methodHeading, "Instructions")
-  assert.equal(pasta.method[0].steps[1].text, "Skær 1 løg fint ud, og steg det på en stor pande i smør.")
-  assert.match(pasta.method[0].steps[3].text, /2 æg/)
+  assert.match(pasta.ingredientsMarkdown, /^- 2 æg/m)
+  assert.match(
+    pasta.method[0].markdown,
+    /^2\. Skær 1 løg fint ud, og steg det på en stor pande i smør\./m,
+  )
+  assert.match(pasta.method[0].markdown, /bestående af 2 æg/)
   assert.equal(recipeModule.parseRecipe("# Not a recipe"), null)
 })
 
@@ -341,6 +348,25 @@ test("plan dates stay on a Monday-start window", () => {
     to: "2027-01-10",
   })
   assert.equal(dateModule.shiftDateKey("2026-12-31", 1), "2027-01-01")
+  assert.deepEqual(dateModule.windowAround("2026-12-17"), {
+    from: "2026-12-10",
+    to: "2026-12-31",
+  })
+  assert.deepEqual(
+    dateModule.slideWindow({ from: "2026-12-10", to: "2026-12-31" }, -1, 10),
+    { from: "2026-12-03", to: "2026-12-24" },
+  )
+  assert.deepEqual(
+    dateModule.slideWindow({ from: "2026-12-10", to: "2026-12-31" }, 1, 0),
+    { from: "2026-12-10", to: "2027-01-07" },
+  )
+  const full = { from: "2026-12-01", to: "2027-01-04" }
+  assert.equal(dateModule.daySpan(full.from, full.to), 34)
+  assert.deepEqual(dateModule.slideWindow(full, 1, 2), full)
+  assert.deepEqual(dateModule.slideWindow(full, 1, 12), {
+    from: "2026-12-08",
+    to: "2027-01-11",
+  })
 })
 
 test("document example supplies a validated payload, search, public output and export", async () => {

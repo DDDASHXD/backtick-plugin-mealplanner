@@ -1,22 +1,11 @@
-export type Ingredient = {
-  text: string
+type Ingredient = {
   amount: string
   name: string
 }
 
-export type IngredientGroup = {
-  title: string
-  items: Ingredient[]
-}
-
-export type Step = {
-  number: number
-  text: string
-}
-
 export type MethodGroup = {
   title: string
-  steps: Step[]
+  markdown: string
 }
 
 export type Callout = {
@@ -31,7 +20,8 @@ export type Recipe = {
   ingredientsHeading: string
   methodHeading: string
   callouts: Callout[]
-  ingredients: IngredientGroup[]
+  preamble: string
+  ingredientsMarkdown: string
   method: MethodGroup[]
 }
 
@@ -79,9 +69,9 @@ const readFrontmatter = (content: string) => {
   return { fields, body: text.slice(end + "\n---\n".length) }
 }
 
-const parseIngredient = (text: string): Ingredient => {
+const parseIngredient = (text: string): Ingredient | null => {
   const quantity = QUANTITY.exec(text)
-  if (!quantity) return { text, amount: "", name: text }
+  if (!quantity) return null
   const qty = quantity[1]
   let rest = quantity[2].trim()
   let unit = ""
@@ -98,25 +88,29 @@ const parseIngredient = (text: string): Ingredient => {
     }
   }
   return {
-    text,
     amount: unit ? `${qty} ${unit}` : qty,
     name: rest,
   }
 }
 
-const parseGroups = (body: string) => {
-  const chunks = body.split(/\n(?=### )/)
-  return chunks.map((chunk) => {
-    const lines = chunk.split("\n")
-    const heading = /^###\s+(.+)$/.exec(lines[0])
-    return {
-      title: heading?.[1].trim() ?? "",
-      lines: (heading ? lines.slice(1) : lines)
-        .map((line) => line.trim())
-        .filter(Boolean),
-    }
-  })
+const ingredientAmounts = (markdown: string) => {
+  const amounts: Ingredient[] = []
+  for (const line of markdown.split("\n")) {
+    const item = line.trim().replace(/^[-*]\s+/, "")
+    if (item === line.trim()) continue
+    const parsed = parseIngredient(item)
+    if (parsed) amounts.push(parsed)
+  }
+  return amounts
 }
+
+const parseGroups = (body: string) =>
+  body.split(/\n(?=### )/).flatMap((chunk) => {
+    const heading = /^###\s+([^\n]+)\n?([\s\S]*)$/.exec(chunk)
+    const title = heading?.[1].trim() ?? ""
+    const markdown = (heading ? heading[2] : chunk).trim()
+    return markdown ? [{ title, markdown }] : []
+  })
 
 const fillAmounts = (step: string, ingredients: Ingredient[]) =>
   step.replace(/\{\{([^}]+)\}\}/g, (_, raw: string) => {
@@ -133,54 +127,37 @@ export const parseRecipe = (content: string): Recipe | null => {
   const ingredientsHeading = source.fields.ingredientsHeading || "Ingredients"
   const methodHeading = source.fields.methodHeading || "Instructions"
   const headingAt = source.body.search(/^## /m)
-  const preamble = headingAt < 0 ? source.body : source.body.slice(0, headingAt)
+  const intro = headingAt < 0 ? source.body : source.body.slice(0, headingAt)
   const rest = headingAt < 0 ? "" : source.body.slice(headingAt)
-  const title = /^#\s+(.+)$/m.exec(preamble)?.[1].trim() ?? ""
+  const title = /^#\s+(.+)$/m.exec(intro)?.[1].trim() ?? ""
   const callouts: Callout[] = []
-  preamble.replace(/^:::(\w+)\n([\s\S]*?)\n:::/gm, (_, kind: string, text: string) => {
+  intro.replace(/^:::(\w+)\n([\s\S]*?)\n:::/gm, (_, kind: string, text: string) => {
     callouts.push({ kind: kind.toLocaleLowerCase(), text: text.trim() })
     return ""
   })
 
-  const ingredients: IngredientGroup[] = []
+  const ingredientSections: string[] = []
   const method: MethodGroup[] = []
   for (const section of rest.split(/\n(?=## )/)) {
     const [first, ...lines] = section.split("\n")
     const heading = first.replace(/^##\s+/, "").trim()
-    const body = lines.join("\n")
-    if (same(heading, ingredientsHeading)) {
-      for (const group of parseGroups(body)) {
-        const items = group.lines
-          .filter((line) => /^[-*]\s+/.test(line))
-          .map((line) => parseIngredient(line.replace(/^[-*]\s+/, "")))
-        if (items.length) ingredients.push({ title: group.title, items })
-      }
-    } else if (same(heading, methodHeading)) {
-      for (const group of parseGroups(body)) {
-        const steps: Step[] = []
-        for (const line of group.lines) {
-          const numbered = /^(\d+)\.\s+(.+)$/.exec(line)
-          const bullet = /^[-*]\s+(.+)$/.exec(line)
-          if (numbered) {
-            steps.push({ number: Number(numbered[1]), text: numbered[2].trim() })
-          } else if (bullet) {
-            steps.push({
-              number: (steps.at(-1)?.number ?? 0) + 1,
-              text: bullet[1].trim(),
-            })
-          } else if (steps.length) {
-            steps[steps.length - 1].text += " " + line
-          }
-        }
-        if (steps.length) method.push({ title: group.title, steps })
-      }
+    const body = lines.join("\n").trim()
+    if (!body) continue
+    if (same(heading, ingredientsHeading)) ingredientSections.push(body)
+    else if (same(heading, methodHeading)) {
+      method.push(
+        ...parseGroups(body).map((group) => ({
+          title: group.title,
+          markdown: group.markdown,
+        })),
+      )
     }
   }
 
-  const flat = ingredients.flatMap((group) => group.items)
-  for (const group of method) {
-    for (const step of group.steps) step.text = fillAmounts(step.text, flat)
-  }
+  const ingredientsMarkdown = ingredientSections.join("\n\n")
+  const amounts = ingredientAmounts(ingredientsMarkdown)
+  for (const group of method) group.markdown = fillAmounts(group.markdown, amounts)
+  const preamble = preambleText(intro)
 
   return {
     title,
@@ -189,10 +166,17 @@ export const parseRecipe = (content: string): Recipe | null => {
     ingredientsHeading,
     methodHeading,
     callouts,
-    ingredients,
+    preamble,
+    ingredientsMarkdown,
     method,
   }
 }
+
+const preambleText = (preamble: string) =>
+  preamble
+    .replace(/^:::(\w+)\n[\s\S]*?\n:::/gm, "")
+    .replace(/^#\s+.+$/m, "")
+    .trim()
 
 export const servingsLabel = (recipe: Pick<Recipe, "servings" | "locale">) => {
   const count = Number(recipe.servings)

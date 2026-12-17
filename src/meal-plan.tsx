@@ -1,4 +1,5 @@
 import React from "react"
+import ReactMarkdown from "react-markdown"
 import type { Client, Context } from "@backticknotes/plugin-sdk"
 import {
   Button,
@@ -23,12 +24,18 @@ import {
 import {
   isDateKey,
   longDateLabel,
-  planWindow,
   shiftDateKey,
+  slideWindow,
   todayKey,
   weekdayLabel,
+  windowAround,
 } from "./dates"
 import { servingsLabel, type Recipe } from "./recipe"
+
+const noteDate = new Intl.DateTimeFormat("en", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+})
 
 type RecipeSummary = { id: string; title: string }
 type DayPlan = { date: string; recipeId: string; text: string }
@@ -46,15 +53,139 @@ const request = async <T,>(api: Client, payload: unknown) => {
   return result
 }
 
+const DayStrip = ({
+  selected,
+  today,
+  onSelect,
+  onBounds,
+}: {
+  selected: string
+  today: string
+  onSelect: (date: string) => void
+  onBounds: (bounds: { from: string; to: string }) => void
+}) => {
+  const strip = React.useRef<HTMLDivElement>(null)
+  const [bounds, setBounds] = React.useState(() => windowAround(selected))
+  const boundsRef = React.useRef(bounds)
+  const onBoundsRef = React.useRef(onBounds)
+  const sliding = React.useRef(false)
+  const placed = React.useRef(false)
+  const seenSelected = React.useRef(selected)
+  const anchorRef = React.useRef<{ date: string; offset: number } | null>(null)
+  boundsRef.current = bounds
+  onBoundsRef.current = onBounds
+
+  React.useEffect(() => {
+    onBoundsRef.current(bounds)
+  }, [bounds])
+
+  React.useLayoutEffect(() => {
+    const el = strip.current
+    if (!el) return
+    const saved = anchorRef.current
+    if (saved) {
+      const chip = el.querySelector<HTMLElement>(`[data-date="${saved.date}"]`)
+      if (chip) {
+        const delta =
+          chip.getBoundingClientRect().left -
+          el.getBoundingClientRect().left -
+          saved.offset
+        if (delta) el.scrollLeft += delta
+      }
+      anchorRef.current = null
+      requestAnimationFrame(() => {
+        sliding.current = false
+      })
+      return
+    }
+    const jumped = seenSelected.current !== selected
+    seenSelected.current = selected
+    if (jumped && (selected < bounds.from || selected > bounds.to)) {
+      placed.current = false
+      setBounds(windowAround(selected))
+      return
+    }
+    if (placed.current || selected < bounds.from || selected > bounds.to) return
+    const chip = el.querySelector<HTMLElement>(`[data-date="${selected}"]`)
+    if (!chip) return
+    const target =
+      el.scrollLeft +
+      chip.getBoundingClientRect().left -
+      el.getBoundingClientRect().left -
+      (el.clientWidth - chip.clientWidth) / 2
+    el.scrollLeft = Math.max(0, target)
+    placed.current = true
+  }, [bounds, selected])
+
+  React.useEffect(() => {
+    const el = strip.current
+    if (!el) return
+    const onScroll = () => {
+      if (sliding.current) return
+      if (el.scrollWidth <= el.clientWidth + 1) return
+      const first = el.querySelector<HTMLElement>(".mealplan-day")
+      const threshold = (first?.offsetWidth ?? 52) * 1.25
+      const remaining = el.scrollWidth - el.clientWidth - el.scrollLeft
+      const direction = el.scrollLeft < threshold ? -1 : remaining < threshold ? 1 : 0
+      if (!direction) return
+      const chips = Array.from(el.querySelectorAll<HTMLElement>("[data-date]"))
+      const box = el.getBoundingClientRect()
+      const offscreenFar =
+        direction < 0
+          ? chips.filter((chip) => chip.getBoundingClientRect().left > box.right + 4).length
+          : chips.filter((chip) => chip.getBoundingClientRect().right < box.left - 4).length
+      const next = slideWindow(boundsRef.current, direction, offscreenFar)
+      if (next.from === boundsRef.current.from && next.to === boundsRef.current.to) return
+      const visible = chips.find((chip) => chip.getBoundingClientRect().right > box.left + 1)
+      if (visible?.dataset.date) {
+        anchorRef.current = {
+          date: visible.dataset.date,
+          offset: visible.getBoundingClientRect().left - box.left,
+        }
+      }
+      sliding.current = true
+      setBounds(next)
+    }
+    el.addEventListener("scroll", onScroll, { passive: true })
+    return () => el.removeEventListener("scroll", onScroll)
+  }, [])
+
+  const dates: string[] = []
+  for (let date = bounds.from; date <= bounds.to; date = shiftDateKey(date, 1)) {
+    dates.push(date)
+  }
+
+  return (
+    <div className="mealplan-strip" ref={strip}>
+      {dates.map((date) => (
+        <button
+          key={date}
+          type="button"
+          data-date={date}
+          className="mealplan-day"
+          aria-label={longDateLabel(date)}
+          aria-pressed={date === selected}
+          data-today={date === today ? "true" : "false"}
+          onClick={() => onSelect(date)}
+        >
+          <span className="mealplan-day-name">{weekdayLabel(date)}</span>
+          <span className="mealplan-day-num">{Number(date.slice(-2))}</span>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export const createMealPlan = (api: Client) => {
   const MealPlan = ({
     slug,
     segments,
+    notes,
   }: Context & { segments: string[]; children?: React.ReactNode }) => {
     const today = todayKey()
     const requested = segments[0] ?? ""
     const selected = isDateKey(requested) ? requested : today
-    const range = planWindow(selected)
+    const [bounds, setBounds] = React.useState(() => windowAround(selected))
     const [days, setDays] = React.useState<DayPlan[]>([])
     const [recipes, setRecipes] = React.useState<RecipeSummary[]>([])
     const [recipe, setRecipe] = React.useState<Recipe | null>(null)
@@ -64,8 +195,9 @@ export const createMealPlan = (api: Client) => {
     const [error, setError] = React.useState("")
     const [picker, setPicker] = React.useState(false)
     const [editing, setEditing] = React.useState(false)
-    const strip = React.useRef<HTMLDivElement>(null)
     const [draft, setDraft] = React.useState("")
+    const selectedRef = React.useRef(selected)
+    selectedRef.current = selected
 
     React.useEffect(() => {
       if (requested === selected) return
@@ -74,11 +206,10 @@ export const createMealPlan = (api: Client) => {
 
     React.useEffect(() => {
       let cancelled = false
-      setError("")
       request<LoadResult>(api, {
         op: "load",
-        from: range.from,
-        to: range.to,
+        from: bounds.from,
+        to: bounds.to,
       })
         .then((result) => {
           if (cancelled) return
@@ -86,7 +217,15 @@ export const createMealPlan = (api: Client) => {
             setError(result.error || "Could not load the meal plan.")
             return
           }
-          setDays(result.days ?? [])
+          setError("")
+          setDays((current) => {
+            const incoming = result.days ?? []
+            const kept = current.find((item) => item.date === selectedRef.current)
+            if (kept && !incoming.some((item) => item.date === kept.date)) {
+              return [...incoming, kept]
+            }
+            return incoming
+          })
           setRecipes(result.recipes ?? [])
           setLoaded(true)
         })
@@ -96,7 +235,7 @@ export const createMealPlan = (api: Client) => {
       return () => {
         cancelled = true
       }
-    }, [range.from, range.to])
+    }, [bounds.from, bounds.to])
 
     const day = days.find((item) => item.date === selected)
     const recipeId = day?.recipeId ?? ""
@@ -135,19 +274,6 @@ export const createMealPlan = (api: Client) => {
         cancelled = true
       }
     }, [recipeId])
-
-    React.useEffect(() => {
-      const node = document.getElementById("mealplan-day-" + selected)
-      const parent = strip.current
-      if (!node || !parent) return
-      const reduce = globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches
-      const next =
-        parent.scrollLeft +
-        node.getBoundingClientRect().left -
-        parent.getBoundingClientRect().left -
-        (parent.clientWidth - node.clientWidth) / 2
-      parent.scrollTo({ left: Math.max(0, next), behavior: reduce ? "auto" : "smooth" })
-    }, [selected, range.from])
 
     const chooseDay = (date: string) => {
       api.router.push(`/w/${slug}/mealplan/${date}`)
@@ -206,53 +332,13 @@ export const createMealPlan = (api: Client) => {
     const summary = recipes.find((item) => item.id === recipeId)
     const title = recipe?.title || summary?.title || ""
     const showNoteForm = !recipeId && (!day?.text || editing)
-    const daysInView: string[] = []
-    for (let date = range.from; date <= range.to; date = shiftDateKey(date, 1)) {
-      daysInView.push(date)
-    }
     const groupedMethod = (recipe?.method.filter((group) => group.title).length ?? 0) > 0
 
     return (
       <div className="mealplan">
         <div className="mealplan-body">
           <p className="mealplan-kicker">Meal plan</p>
-          <div className="mealplan-dates">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={saving}
-              onClick={() => chooseDay(shiftDateKey(selected, -7))}
-            >
-              Earlier
-            </Button>
-            <div className="mealplan-strip" ref={strip}>
-              {daysInView.map((date) => (
-                <button
-                  key={date}
-                  id={"mealplan-day-" + date}
-                  type="button"
-                  className="mealplan-day"
-                  aria-label={longDateLabel(date)}
-                  aria-pressed={date === selected}
-                  data-today={date === today ? "true" : "false"}
-                  onClick={() => chooseDay(date)}
-                >
-                  <span className="mealplan-day-name">{weekdayLabel(date)}</span>
-                  <span className="mealplan-day-num">{Number(date.slice(-2))}</span>
-                </button>
-              ))}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={saving}
-              onClick={() => chooseDay(shiftDateKey(selected, 7))}
-            >
-              Later
-            </Button>
-          </div>
+          <DayStrip selected={selected} today={today} onSelect={chooseDay} onBounds={setBounds} />
 
           {error ? (
             <p className="mealplan-alert" role="alert">
@@ -268,9 +354,24 @@ export const createMealPlan = (api: Client) => {
             <RecipeDay
               title={title || "Recipe"}
               recipe={recipe}
+              notes={notes}
+              slug={slug}
+              recipeId={recipeId}
               loaded={recipeLoaded}
               saving={saving}
-              onOpen={() => api.router.push(`/w/${slug}/note/${recipeId}`)}
+              onOpen={(event) => {
+                if (
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey ||
+                  event.button !== 0
+                ) {
+                  return
+                }
+                event.preventDefault()
+                api.router.push(`/w/${slug}/note/${recipeId}`)
+              }}
               onChange={() => setPicker(true)}
               onClear={clear}
               groupedMethod={groupedMethod}
@@ -329,9 +430,30 @@ export const createMealPlan = (api: Client) => {
   return MealPlan
 }
 
+const Markdown = ({ text }: { text: string }) => (
+  <div className="mealplan-markdown markdown prose prose-neutral dark:prose-invert">
+    <ReactMarkdown>{text}</ReactMarkdown>
+  </div>
+)
+
+const NoteGlyph = () => (
+  <svg className="mealplan-note-glyph" viewBox="0 0 16 16" aria-hidden="true">
+    <path
+      d="M4.2 2.4h5l3.2 3.2V13.2a.6.6 0 0 1-.6.6H4.2a.6.6 0 0 1-.6-.6V3a.6.6 0 0 1 .6-.6Z"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+    />
+    <path d="M9 2.5V5.8h3.2" fill="none" stroke="currentColor" strokeWidth="1.4" />
+  </svg>
+)
+
 const RecipeDay = ({
   title,
   recipe,
+  notes,
+  slug,
+  recipeId,
   loaded,
   saving,
   groupedMethod,
@@ -341,59 +463,64 @@ const RecipeDay = ({
 }: {
   title: string
   recipe: Recipe | null
+  notes: Context["notes"]
+  slug: string
+  recipeId: string
   loaded: boolean
   saving: boolean
   groupedMethod: boolean
-  onOpen: () => void
+  onOpen: (event: React.MouseEvent<HTMLAnchorElement>) => void
   onChange: () => void
   onClear: () => void
 }) => {
   const portions = recipe ? servingsLabel(recipe) : ""
+  const record = notes.find((item) => item.id === recipeId)
+  const updatedAt = record?.updatedAt
   return (
     <>
       <h1 className="mealplan-title">{title}</h1>
       {portions ? <p className="mealplan-servings">{portions}</p> : null}
-      <button type="button" className="mealplan-open" onClick={onOpen}>
-        <span className="mealplan-open-mark" aria-hidden="true" />
-        <span>
-          <span className="mealplan-open-title">{title}</span>
-          <span className="mealplan-open-action">Open the recipe &gt;</span>
+      <a
+        href={`/w/${slug}/note/${recipeId}`}
+        className="mealplan-note-card"
+        onClick={onOpen}
+      >
+        <span className="mealplan-note-icon">
+          <NoteGlyph />
         </span>
-      </button>
+        <span className="mealplan-note-copy">
+          <span className="mealplan-note-title">{title}</span>
+          {updatedAt ? (
+            <time className="mealplan-note-date" dateTime={updatedAt}>
+              {noteDate.format(new Date(updatedAt))}
+            </time>
+          ) : null}
+        </span>
+      </a>
       {!loaded ? (
         <p className="mealplan-status" role="status">
           Loading recipe
         </p>
       ) : recipe ? (
         <>
+          {recipe.preamble ? <Markdown text={recipe.preamble} /> : null}
           {recipe.callouts.map((callout) => (
             <aside
               key={callout.kind + callout.text}
-              className="mealplan-callout"
-              data-kind={callout.kind}
+              className={"md-color-block md-color-block-" + callout.kind}
             >
-              {callout.text}
+              <Markdown text={callout.text} />
             </aside>
           ))}
-          {recipe.ingredients.length ? (
-            <Frame>
+          {recipe.ingredientsMarkdown ? (
+            <Frame className="bg-settings-navigation">
               <FrameHeader>
-                <FrameTitle>{recipe.ingredientsHeading}</FrameTitle>
+                <FrameTitle role="heading" aria-level={2}>
+                  {recipe.ingredientsHeading}
+                </FrameTitle>
               </FrameHeader>
-              <FramePanel>
-                {recipe.ingredients.map((group, index) => (
-                  <section
-                    key={group.title || "ingredients-" + index}
-                    className="mealplan-group"
-                  >
-                    {group.title ? <h3>{group.title}</h3> : null}
-                    <ul className="mealplan-list">
-                      {group.items.map((item) => (
-                        <li key={item.text}>{item.text}</li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
+              <FramePanel className="bg-card">
+                <Markdown text={recipe.ingredientsMarkdown} />
               </FramePanel>
             </Frame>
           ) : null}
@@ -403,18 +530,17 @@ const RecipeDay = ({
                 <h2 className="mealplan-section">{recipe.methodHeading}</h2>
               ) : null}
               {recipe.method.map((group, index) => (
-                <Frame key={(group.title || recipe.methodHeading) + index}>
+                <Frame
+                  key={(group.title || recipe.methodHeading) + index}
+                  className="bg-settings-navigation"
+                >
                   <FrameHeader>
-                    <FrameTitle>{group.title || recipe.methodHeading}</FrameTitle>
+                    <FrameTitle role="heading" aria-level={groupedMethod ? 3 : 2}>
+                      {group.title || recipe.methodHeading}
+                    </FrameTitle>
                   </FrameHeader>
-                  <FramePanel>
-                    <ol className="mealplan-list">
-                      {group.steps.map((step) => (
-                        <li key={step.number + step.text} value={step.number}>
-                          {step.text}
-                        </li>
-                      ))}
-                    </ol>
+                  <FramePanel className="bg-card">
+                    <Markdown text={group.markdown} />
                   </FramePanel>
                 </Frame>
               ))}

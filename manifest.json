@@ -2,7 +2,7 @@
   "apiVersion": 3,
   "id": "meals.planner",
   "name": "Mealplan",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Sebastian Skov Nielsen",
   "description": "Plan each day from the recipe notes already in the workspace.",
   "license": "MIT",
