@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
   Frame,
+  FrameFooter,
   FrameHeader,
   FramePanel,
   FrameTitle,
@@ -30,7 +31,7 @@ import {
   weekdayLabel,
   windowAround,
 } from "./dates"
-import { servingsLabel, type Recipe } from "./recipe"
+import { recipeAtServings, servingsLabel, type Recipe } from "./recipe"
 
 const noteDate = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
@@ -473,7 +474,17 @@ const RecipeDay = ({
   onChange: () => void
   onClear: () => void
 }) => {
-  const portions = recipe ? servingsLabel(recipe) : ""
+  const base = recipe?.baseServings ?? 0
+  const written = Number(recipe?.servings)
+  const [count, setCount] = React.useState(base || 1)
+  React.useEffect(() => {
+    const next = Number.isInteger(written) && written > 0 ? written : base
+    if (next > 0) setCount(next)
+  }, [recipeId, written, base])
+  const shown = recipe ? recipeAtServings(recipe, base > 0 ? count : 0) : null
+  const portions = shown ? servingsLabel(shown) : ""
+  const danish = (recipe?.locale ?? "").toLocaleLowerCase().startsWith("da")
+  const yieldName = danish ? "Portioner" : "Servings"
   const record = notes.find((item) => item.id === recipeId)
   const updatedAt = record?.updatedAt
   return (
@@ -501,10 +512,10 @@ const RecipeDay = ({
         <p className="mealplan-status" role="status">
           Loading recipe
         </p>
-      ) : recipe ? (
+      ) : shown ? (
         <>
-          {recipe.preamble ? <Markdown text={recipe.preamble} /> : null}
-          {recipe.callouts.map((callout) => (
+          {shown.preamble ? <Markdown text={shown.preamble} /> : null}
+          {shown.callouts.map((callout) => (
             <aside
               key={callout.kind + callout.text}
               className={"md-color-block md-color-block-" + callout.kind}
@@ -512,31 +523,61 @@ const RecipeDay = ({
               <Markdown text={callout.text} />
             </aside>
           ))}
-          {recipe.ingredientsMarkdown ? (
+          {shown.ingredientsMarkdown ? (
             <Frame className="bg-settings-navigation">
               <FrameHeader>
                 <FrameTitle role="heading" aria-level={2}>
-                  {recipe.ingredientsHeading}
+                  {shown.ingredientsHeading}
                 </FrameTitle>
               </FrameHeader>
               <FramePanel className="bg-card">
-                <Markdown text={recipe.ingredientsMarkdown} />
+                <Markdown text={shown.ingredientsMarkdown} />
               </FramePanel>
+              {base > 0 ? (
+                <FrameFooter className="mealplan-yield">
+                  <span>{yieldName}</span>
+                  <span className="mealplan-yield-controls" role="group" aria-label={yieldName}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      aria-label={danish ? "Færre portioner" : "Fewer servings"}
+                      disabled={count <= 1}
+                      onClick={() => setCount((value) => Math.max(1, value - 1))}
+                    >
+                      −
+                    </Button>
+                    <span className="mealplan-yield-count" aria-live="polite">
+                      {count}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      aria-label={danish ? "Flere portioner" : "More servings"}
+                      disabled={count >= 99}
+                      onClick={() => setCount((value) => Math.min(99, value + 1))}
+                    >
+                      +
+                    </Button>
+                  </span>
+                </FrameFooter>
+              ) : null}
             </Frame>
           ) : null}
-          {recipe.method.length ? (
+          {shown.method.length ? (
             <div className="mealplan-stack">
               {groupedMethod ? (
-                <h2 className="mealplan-section">{recipe.methodHeading}</h2>
+                <h2 className="mealplan-section">{shown.methodHeading}</h2>
               ) : null}
-              {recipe.method.map((group, index) => (
+              {shown.method.map((group, index) => (
                 <Frame
-                  key={(group.title || recipe.methodHeading) + index}
+                  key={(group.title || shown.methodHeading) + index}
                   className="bg-settings-navigation"
                 >
                   <FrameHeader>
                     <FrameTitle role="heading" aria-level={groupedMethod ? 3 : 2}>
-                      {group.title || recipe.methodHeading}
+                      {group.title || shown.methodHeading}
                     </FrameTitle>
                   </FrameHeader>
                   <FramePanel className="bg-card">

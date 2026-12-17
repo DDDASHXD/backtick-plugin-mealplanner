@@ -16,6 +16,7 @@ export type Callout = {
 export type Recipe = {
   title: string
   servings: string
+  baseServings: number
   locale: string
   ingredientsHeading: string
   methodHeading: string
@@ -51,6 +52,9 @@ const UNITS = new Set([
 
 const QUANTITY =
   /^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?(?:\s*-\s*\d+(?:[.,]\d+)?)?)\s+([\s\S]+)$/
+
+const AMOUNT =
+  /^(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?)(?:\s*[-–]\s*(\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:[.,]\d+)?))?/
 
 const same = (left: string, right: string) =>
   left.trim().toLocaleLowerCase() === right.trim().toLocaleLowerCase()
@@ -155,13 +159,16 @@ export const parseRecipe = (content: string): Recipe | null => {
   }
 
   const ingredientsMarkdown = ingredientSections.join("\n\n")
-  const amounts = ingredientAmounts(ingredientsMarkdown)
-  for (const group of method) group.markdown = fillAmounts(group.markdown, amounts)
   const preamble = preambleText(intro)
+  const servings = source.fields.servings ?? ""
 
   return {
     title,
-    servings: source.fields.servings ?? "",
+    servings,
+    baseServings:
+      countOf(source.fields.baseServings) ||
+      countOf(source.fields.basePortions) ||
+      countOf(servings),
     locale: source.fields.locale ?? "",
     ingredientsHeading,
     methodHeading,
@@ -169,6 +176,82 @@ export const parseRecipe = (content: string): Recipe | null => {
     preamble,
     ingredientsMarkdown,
     method,
+  }
+}
+
+const countOf = (value: string | undefined) => {
+  const count = Number(value)
+  return Number.isInteger(count) && count > 0 ? count : 0
+}
+
+const parseQuantity = (value: string) => {
+  const parts = value.trim().split(/\s+/)
+  const fraction = parts.pop()?.replace(",", ".") ?? ""
+  const [numerator, denominator = "1"] = fraction.split("/")
+  const whole = parts.length ? Number(parts[0]) : 0
+  const number = Number(numerator)
+  const divisor = Number(denominator)
+  if (!Number.isFinite(whole) || !Number.isFinite(number) || !divisor) return null
+  return whole + number / divisor
+}
+
+const formatQuantity = (value: number, locale: string) => {
+  const language = locale.toLocaleLowerCase().startsWith("da") ? "da-DK" : locale || "en"
+  try {
+    return new Intl.NumberFormat(language, {
+      maximumFractionDigits: 3,
+      useGrouping: false,
+    }).format(value)
+  } catch {
+    return new Intl.NumberFormat("en", {
+      maximumFractionDigits: 3,
+      useGrouping: false,
+    }).format(value)
+  }
+}
+
+const scaleAmount = (amount: string, factor: number, locale: string) => {
+  if (factor === 1) return amount
+  const match = AMOUNT.exec(amount)
+  if (!match) return amount
+  const low = parseQuantity(match[1])
+  const high = match[2] ? parseQuantity(match[2]) : null
+  if (low == null || (match[2] && high == null)) return amount
+  const text =
+    formatQuantity(low * factor, locale) +
+    (high == null ? "" : "–" + formatQuantity(high * factor, locale))
+  return text + amount.slice(match[0].length)
+}
+
+const scaleIngredients = (markdown: string, factor: number, locale: string) => {
+  if (factor === 1) return markdown
+  return markdown
+    .split("\n")
+    .map((line) => {
+      const prefix = /^(\s*[-*+]\s+(?:\[[ xX]\]\s+)?)/.exec(line)
+      if (!prefix) return line
+      const rest = line.slice(prefix[1].length)
+      return prefix[1] + scaleAmount(rest, factor, locale)
+    })
+    .join("\n")
+}
+
+export const recipeAtServings = (recipe: Recipe, servings: number): Recipe => {
+  const count = Number.isInteger(servings) && servings > 0 ? servings : recipe.baseServings
+  const factor = recipe.baseServings > 0 && count > 0 ? count / recipe.baseServings : 1
+  const ingredientsMarkdown = scaleIngredients(recipe.ingredientsMarkdown, factor, recipe.locale)
+  const amounts = ingredientAmounts(recipe.ingredientsMarkdown).map((item) => ({
+    name: item.name,
+    amount: scaleAmount(item.amount, factor, recipe.locale),
+  }))
+  return {
+    ...recipe,
+    servings: count ? String(count) : recipe.servings,
+    ingredientsMarkdown,
+    method: recipe.method.map((group) => ({
+      ...group,
+      markdown: fillAmounts(group.markdown, amounts),
+    })),
   }
 }
 

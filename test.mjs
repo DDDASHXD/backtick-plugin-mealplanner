@@ -290,7 +290,8 @@ test("meal plan is shared by workspace members and ignores hidden notes", async 
   assert.equal(linked.ok, true)
   const opened = await (await post({ op: "recipe", id: "butter" })).json()
   assert.equal(opened.recipe.title, "Butter chicken")
-  assert.match(opened.recipe.method[0].markdown, /3 fed/)
+  assert.match(opened.recipe.method[0].markdown, /\{\{hvidløg\}\}/)
+  assert.equal(opened.recipe.baseServings, 4)
 
   const cleared = await (await post({ op: "clear", date: "2026-12-17" })).json()
   assert.equal(cleared.ok, true)
@@ -321,22 +322,36 @@ test("recipe notes keep groups, headings and measured references", () => {
     recipe.method.map((group) => group.title),
     ["Marinade", "Kylling og sauce", "Servering"],
   )
+  const atBase = recipeModule.recipeAtServings(recipe, 4)
   assert.equal(
-    recipe.method[0].markdown,
+    atBase.method[0].markdown,
     "1. Pres 3 fed hvidløg og riv 3 cm frisk ingefær fint.",
   )
-  assert.match(recipe.method[1].markdown, /^5\. Skær 500 g kyllingebryst/)
+  assert.match(atBase.method[1].markdown, /^5\. Skær 500 g kyllingebryst/)
+  const doubled = recipeModule.recipeAtServings(recipe, 8)
+  assert.match(doubled.ingredientsMarkdown, /^- 2 \[dåse\] hakkede tomater/m)
+  assert.match(doubled.ingredientsMarkdown, /^- 1000 g kyllingebryst/m)
+  assert.match(doubled.ingredientsMarkdown, /^- Ris$/m)
+  assert.equal(
+    doubled.method[0].markdown,
+    "1. Pres 6 fed hvidløg og riv 6 cm frisk ingefær fint.",
+  )
+  assert.equal(recipeModule.servingsLabel(doubled), "8 portioner")
+  const halfAgain = recipeModule.recipeAtServings(recipe, 6)
+  assert.match(halfAgain.ingredientsMarkdown, /^- 1,5 \[dåse\] hakkede tomater/m)
 
   const pasta = recipeModule.parseRecipe(carbonara)
   assert.equal(pasta.title, "Spaghetti Carbornara")
   assert.equal(pasta.ingredientsHeading, "Ingredients")
   assert.equal(pasta.methodHeading, "Instructions")
   assert.match(pasta.ingredientsMarkdown, /^- 2 æg/m)
+  const pastaAtBase = recipeModule.recipeAtServings(pasta, 4)
   assert.match(
-    pasta.method[0].markdown,
+    pastaAtBase.method[0].markdown,
     /^2\. Skær 1 løg fint ud, og steg det på en stor pande i smør\./m,
   )
-  assert.match(pasta.method[0].markdown, /bestående af 2 æg/)
+  assert.match(pastaAtBase.method[0].markdown, /bestående af 2 æg/)
+  assert.match(recipeModule.recipeAtServings(pasta, 8).method[0].markdown, /bestående af 4 æg/)
   assert.equal(recipeModule.parseRecipe("# Not a recipe"), null)
 })
 
